@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32-S3 API Console</title>
+<style>
+  :root{
+    --bg:#000; --fg:#00e83c; --mid:#0a8a2a; --dark:#064d18;
+    --amber:#ffb000; --alert:#ff4d2e; --panel:#050d06;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;padding:18px;background:var(--bg);color:var(--fg);
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:13px;line-height:1.5;
+  }
+  .wrap{max-width:1100px;margin:0 auto}
+  h1{font-size:15px;font-weight:400;color:var(--mid);margin:0 0 2px}
+  h2{font-size:12px;font-weight:400;color:var(--amber);margin:0 0 8px;
+     text-transform:uppercase;letter-spacing:.08em}
+  .rule{border-top:1px dashed var(--dark);margin:14px 0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+  .panel{background:var(--panel);border:1px solid var(--dark);padding:12px}
+  label{display:block;color:var(--mid);font-size:11px;margin:8px 0 3px}
+  input,select,button{
+    font-family:inherit;font-size:13px;background:#000;color:var(--fg);
+    border:1px solid var(--dark);padding:6px 8px;width:100%;
+  }
+  input:focus,select:focus{outline:none;border-color:var(--fg)}
+  button{cursor:pointer;text-align:left}
+  button:hover{background:#031a08;border-color:var(--fg)}
+  button.on{border-color:var(--fg);color:#000;background:var(--fg)}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .row>*{flex:1;min-width:110px}
+  .kv{display:flex;justify-content:space-between;gap:10px;
+      border-bottom:1px dotted #052;padding:3px 0}
+  .k{color:var(--mid)} .v{color:var(--fg);text-align:right;word-break:break-all}
+  pre{background:#000;border:1px solid var(--dark);padding:10px;overflow:auto;
+      max-height:340px;margin:0;color:var(--fg);font-size:12px}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;
+       background:var(--alert);margin-right:6px;vertical-align:middle}
+  .dot.up{background:var(--fg)}
+  canvas{width:100%;height:56px;display:block;background:#000;
+         border:1px solid var(--dark)}
+  .log{max-height:180px;overflow:auto;font-size:11px}
+  .log div{border-bottom:1px dotted #041;padding:2px 0;color:var(--mid)}
+  .log .ok{color:var(--fg)} .log .err{color:var(--alert)}
+  .muted{color:var(--dark)}
+  .sec{margin-bottom:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>root@esp32-s3:~$ api-console</h1>
+  <div class="muted">local client &middot; talks straight to the board over your LAN</div>
+  <div class="rule"></div>
+
+  <div class="panel sec">
+    <div class="row">
+      <div style="flex:2">
+        <label>BOARD HOST</label>
+        <input id="host" placeholder="10.100.2.179">
+      </div>
+      <div>
+        <label>POLL</label>
+        <select id="poll">
+          <option value="0">off</option>
+          <option value="1000" selected>1s</option>
+          <option value="2000">2s</option>
+          <option value="5000">5s</option>
+        </select>
+      </div>
+      <div>
+        <label>&nbsp;</label>
+        <button id="once">FETCH ONCE</button>
+      </div>
+      <div>
+        <label>&nbsp;</label>
+        <div style="padding:6px 0"><span class="dot" id="dot"></span><span id="stat">idle</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>Telemetry</h2>
+      <div id="kv"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Trends</h2>
+      <label>LOOP LOAD %</label><canvas id="cLoad"></canvas>
+      <label>HEAP FREE KB</label><canvas id="cHeap"></canvas>
+      <label>RSSI dBm</label><canvas id="cRssi"></canvas>
+      <label>ACCEL MAGNITUDE g</label><canvas id="cAcc"></canvas>
+    </div>
+
+    <div class="panel">
+      <h2>Requests</h2>
+      <div class="row">
+        <button data-get="/api/ping">GET /api/ping</button>
+        <button data-get="/api/status">GET /api/status</button>
+      </div>
+
+      <label>LED COLOUR</label>
+      <div class="row">
+        <input type="color" id="led" value="#00ff00" style="height:34px;padding:2px">
+        <button id="setLed">SET LED</button>
+      </div>
+
+      <label>PUSH NOW-PLAYING</label>
+      <input id="npTitle" placeholder="title" value="Test Track">
+      <input id="npArtist" placeholder="artist" value="Test Artist" style="margin-top:5px">
+      <input id="npAlbum" placeholder="album" value="Test Album" style="margin-top:5px">
+      <div class="row" style="margin-top:5px">
+        <button id="npSend">POST /api/nowplaying</button>
+      </div>
+
+      <label>UPLOAD ALBUM ART (PNG)</label>
+      <input type="file" id="artFile" accept="image/png">
+      <button id="artSend" style="margin-top:5px">POST /api/art</button>
+    </div>
+
+    <div class="panel">
+      <h2>Response</h2>
+      <pre id="out">—</pre>
+    </div>
+  </div>
+
+  <div class="rule"></div>
+  <div class="panel">
+    <h2>Log</h2>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const HOST_KEY = 'esp32_host';
+
+$('host').value = localStorage.getItem(HOST_KEY) || '';
+$('host').addEventListener('change', () => {
+  localStorage.setItem(HOST_KEY, $('host').value.trim());
+});
+
+const base = () => {
+  let h = $('host').value.trim();
+  if (!h) return null;
+  if (!/^https?:\/\//.test(h)) h = 'http://' + h;
+  return h.replace(/\/$/, '');
+};
+
+function log(msg, cls) {
+  const d = document.createElement('div');
+  d.className = cls || '';
+  d.textContent = new Date().toLocaleTimeString() + '  ' + msg;
+  $('log').prepend(d);
+  while ($('log').children.length > 120) $('log').lastChild.remove();
+}
+
+function setStat(up, text) {
+  $('dot').className = 'dot' + (up ? ' up' : '');
+  $('stat').textContent = text;
+}
+
+async function call(path, opts, quiet) {
+  const b = base();
+  if (!b) { log('set a host first', 'err'); return null; }
+  const t0 = performance.now();
+  try {
+    const r = await fetch(b + path, opts);
+    const ms = Math.round(performance.now() - t0);
+    const txt = await r.text();
+    let data = null;
+    try { data = JSON.parse(txt); } catch (e) {}
+    if (!quiet) {
+      $('out').textContent = data ? JSON.stringify(data, null, 2) : txt;
+      log(`${opts && opts.method || 'GET'} ${path} -> ${r.status} (${ms}ms)`, r.ok ? 'ok' : 'err');
+    }
+    setStat(r.ok, r.ok ? 'online' : 'http ' + r.status);
+    return data !== null ? data : txt;
+  } catch (e) {
+    setStat(false, 'unreachable');
+    if (!quiet) log(`${path} failed: ${e.message}`, 'err');
+    return null;
+  }
+}
+
+// --- sparklines -------------------------------------------------------------
+const series = { load: [], heap: [], rssi: [], acc: [] };
+const CAP = 90;
+
+function push(key, v) {
+  const s = series[key];
+  s.push(v);
+  if (s.length > CAP) s.shift();
+}
+
+function spark(canvasId, key, opts) {
+  const c = $(canvasId);
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const x = c.getContext('2d');
+  x.scale(dpr, dpr);
+  x.clearRect(0, 0, w, h);
+
+  const s = series[key];
+  if (s.length < 2) return;
+  let lo = Math.min(...s), hi = Math.max(...s);
+  if (opts && opts.min !== undefined) lo = Math.min(lo, opts.min);
+  if (opts && opts.max !== undefined) hi = Math.max(hi, opts.max);
+  if (hi - lo < 1e-6) { hi = lo + 1; }
+
+  // baseline grid
+  x.strokeStyle = '#052'; x.lineWidth = 1;
+  x.beginPath(); x.moveTo(0, h - 0.5); x.lineTo(w, h - 0.5); x.stroke();
+
+  x.strokeStyle = '#00e83c'; x.lineWidth = 1.5;
+  x.beginPath();
+  s.forEach((v, i) => {
+    const px = (i / (CAP - 1)) * w;
+    const py = h - ((v - lo) / (hi - lo)) * (h - 4) - 2;
+    i ? x.lineTo(px, py) : x.moveTo(px, py);
+  });
+  x.stroke();
+
+  x.fillStyle = '#0a8a2a';
+  x.font = '10px monospace';
+  x.fillText(s[s.length - 1].toFixed(opts && opts.dp !== undefined ? opts.dp : 0), 4, 11);
+}
+
+function row(k, v) {
+  return `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+}
+
+function renderStatus(d) {
+  if (!d || !d.chip) return;
+  const n = d.net || {}, m = d.memory || {}, i = d.imu || {}, np = d.nowplaying || {};
+  let h = '';
+  h += row('chip', `${d.chip.model} rev${d.chip.revision} @${d.chip.cpu_mhz}MHz`);
+  h += row('die temp', d.chip.temp_c + ' C');
+  h += row('loop load', (d.load_pct !== undefined ? d.load_pct : '-') + ' %');
+  h += row('uptime', d.uptime_s + ' s');
+  h += row('reset', d.chip.reset_reason);
+  h += row('heap', `${(m.heap_free/1024|0)} / ${(m.heap_total/1024|0)} KB`);
+  h += row('psram', `${(m.psram_free/1024|0)} / ${(m.psram_total/1024|0)} KB`);
+  h += row('ssid', n.ssid || '-');
+  h += row('ip', n.ip || '-');
+  h += row('rssi', (n.rssi !== undefined ? n.rssi : '-') + ' dBm  ch' + (n.channel || '-'));
+  h += row('mac', n.mac || '-');
+  h += row('sd', (d.storage && d.storage.sd_mounted) ? 'mounted' : 'none');
+  if (i.present) {
+    h += row('accel', `${i.accel.x} ${i.accel.y} ${i.accel.z}`);
+    h += row('gyro', `${i.gyro.x} ${i.gyro.y} ${i.gyro.z}`);
+    h += row('tilt', `pitch ${i.pitch}  roll ${i.roll}`);
+    h += row('imu temp', i.temp_c + ' C');
+  }
+  h += row('time', (d.time && d.time.iso) || 'unsynced');
+  if (np.fresh) h += row('playing', `${np.title} — ${np.artist}`);
+  h += row('requests', d.requests);
+  $('kv').innerHTML = h;
+
+  if (d.load_pct !== undefined) push('load', d.load_pct);
+  push('heap', m.heap_free / 1024);
+  if (n.rssi !== undefined) push('rssi', n.rssi);
+  if (i.present) {
+    const a = i.accel;
+    push('acc', Math.sqrt(a.x*a.x + a.y*a.y + a.z*a.z));
+  }
+  spark('cLoad', 'load', {min: 0, max: 100});
+  spark('cHeap', 'heap');
+  spark('cRssi', 'rssi');
+  spark('cAcc', 'acc', {dp: 2});
+}
+
+async function tick(quiet) {
+  const d = await call('/api/status', undefined, quiet !== false);
+  if (d && typeof d === 'object') renderStatus(d);
+}
+
+let timer = null;
+function applyPoll() {
+  if (timer) { clearInterval(timer); timer = null; }
+  const ms = parseInt($('poll').value, 10);
+  if (ms > 0) timer = setInterval(() => tick(true), ms);
+}
+$('poll').addEventListener('change', applyPoll);
+$('once').addEventListener('click', () => tick(false));
+
+document.querySelectorAll('button[data-get]').forEach(b => {
+  b.addEventListener('click', () => call(b.dataset.get));
+});
+
+$('setLed').addEventListener('click', () => {
+  const hex = $('led').value.replace('#', '').toUpperCase();
+  call('/api/led?c=' + hex);
+});
+
+$('npSend').addEventListener('click', () => {
+  const body = new URLSearchParams({
+    title: $('npTitle').value, artist: $('npArtist').value,
+    album: $('npAlbum').value, playing: '1', position: '0', duration: '180',
+  });
+  call('/api/nowplaying', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body,
+  });
+});
+
+$('artSend').addEventListener('click', () => {
+  const f = $('artFile').files[0];
+  if (!f) { log('pick a PNG first', 'err'); return; }
+  const fd = new FormData();
+  fd.append('art', f, f.name);
+  call('/api/art', {method: 'POST', body: fd});
+});
+
+applyPoll();
+if (base()) tick(false);
+</script>
+</body>
+</html>
