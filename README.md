@@ -1,7 +1,7 @@
 # ESP32-S3-LCD-1.47B Multi-App Firmware
 
-Single firmware with **nine switchable apps** for the Waveshare ESP32-S3-LCD-1.47B —
-press the BOOT button to cycle. Phosphor-green terminal aesthetic throughout.
+Single firmware with **ten switchable apps** for the Waveshare ESP32-S3-LCD-1.47B —
+press the BOOT button **or double-tap the case** to cycle. Phosphor-green terminal aesthetic throughout.
 
 | # | App | Needs | What it does |
 |---|---|---|---|
@@ -9,11 +9,12 @@ press the BOOT button to cycle. Phosphor-green terminal aesthetic throughout.
 | 1 | SYS | — | chip / memory / peripheral telemetry |
 | 2 | MOTION | IMU | live accel + gyro with a tilt bubble |
 | 3 | WEB | WiFi | HTTP server status and routes |
-| 4 | IMG | SD | PNG gallery from `/images`, auto-advancing |
+| 4 | IMG | SD | PNG/JPEG gallery from `/images`, auto-advancing |
 | 5 | LOG | SD | appends telemetry to `/telemetry.csv` |
 | 6 | MON | — | telemetry dashboard, auto-paging NET / SYS / SENSORS |
 | 7 | MUSIC | WiFi | Apple Music now playing + album art, streamed from a Mac |
 | 8 | GAME | IMU | DODGE — tilt to steer between falling blocks |
+| 9 | MATRIX | — | falling-glyph rain; also the idle screensaver |
 
 ## Hardware
 
@@ -34,7 +35,7 @@ cp .env.example .env        # add your 2.4GHz WiFi credentials and timezone
 ```
 
 Requires `arduino-cli` with the `esp32:esp32` core, plus these libraries:
-`GFX Library for Arduino`, `Adafruit NeoPixel`, `PNGdec`.
+`GFX Library for Arduino`, `Adafruit NeoPixel`, `PNGdec`, `JPEGDEC`.
 
 ## Companions
 
@@ -52,7 +53,9 @@ Requires `arduino-cli` with the `esp32:esp32` core, plus these libraries:
 ## API
 
 `GET /` dashboard · `GET /api/status` full telemetry JSON · `GET /api/ping` ·
-`GET /api/led?c=RRGGBB` · `POST /api/nowplaying` · `POST /api/art`
+`GET /api/led?c=RRGGBB` · `POST /api/nowplaying` · `POST /api/art` ·
+`GET /api/sd?path=/` (directory listing) · `GET /api/log` (telemetry CSV tail) ·
+`GET /api/i2c?addr=6B` (raw register dump)
 
 CORS is enabled so the local console can reach the board.
 
@@ -64,6 +67,7 @@ board.{h,cpp}       pins, canvas, LED, SD, I2C, button, loop-load metric
 ui.{h,cpp}          terminal UI primitives (auto-fitting text helpers)
 imu.{h,cpp}         QMI8658 driver
 nowplaying.{h,cpp}  track state + PSRAM album-art decode
+gesture.{h,cpp}     double-tap detection from the IMU
 app_*.cpp           one file per app
 tools/              build wrapper, secrets generator, Apple Music bridge
 web/                API console
@@ -71,3 +75,14 @@ web/                API console
 
 Secrets live in `.env` (gitignored) and are compiled in via a generated `secrets.h`.
 Always build through `tools/build.sh` so that header stays current.
+
+## Notes
+
+- **No touch panel.** The `0x7E` address seen in an I2C scan ACKs but returns no
+  data — `0x78`–`0x7F` is the I2C reserved range, so that ACK is an artifact, not a
+  device. This board is the non-touch variant.
+- **Telemetry logs continuously**, driven from `loop()` rather than from the LOG
+  screen's `render()` — a logger that only records while you're looking at it isn't a
+  logger. Read it back with `GET /api/log`.
+- **Screensaver** kicks in after 90s idle (detected via the IMU), but never over the
+  clock, music, game, or matrix screens — those are things you watch on purpose.
