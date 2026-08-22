@@ -11,6 +11,7 @@
 #include "config.h"
 #include "ui.h"
 #include "imu.h"
+#include "gesture.h"
 
 #include <WiFi.h>
 #include <time.h>
@@ -18,10 +19,16 @@
 
 // --- App registry -----------------------------------------------------------
 // More apps get appended here as they're built.
-App *gApps[9] = {nullptr};  // filled in setup(); static init order isn't guaranteed
-const int gAppCount = 9;
+App *gApps[10] = {nullptr};  // filled in setup(); static init order isn't guaranteed
+const int gAppCount = 10;
 
 static int gCurrent = 0;
+
+// Screensaver is a separate instance so entering it never disturbs the app
+// underneath - coming back resumes exactly where you were.
+static App *gScreensaver = nullptr;
+static bool screensaver_ = false;
+static const uint32_t kIdleMs = 90000;
 
 // --- Boot progress ----------------------------------------------------------
 // Scrolling terminal boot log. Lines accumulate so it reads like a real console
@@ -135,6 +142,8 @@ void setup() {
   gApps[6] = makeMonitor();
   gApps[7] = makeNowPlaying();
   gApps[8] = makeGame();
+  gApps[9] = makeMatrix();
+  gScreensaver = makeMatrix();
 
   splash("sd: probing slot...", C_PHOS_MID);
   bool sdOk = sdInit();  // optional; apps degrade if absent
@@ -161,18 +170,41 @@ void setup() {
 }
 
 void loop() {
-  if (buttonPressed() && gAppCount > 1) {
-    gApps[gCurrent]->onExit();
-    gCurrent = (gCurrent + 1) % gAppCount;
-    gApps[gCurrent]->onEnter();
-    Serial.printf("[app] -> %s\n", gApps[gCurrent]->name());
+  // Either the BOOT button or a double-tap on the case advances the app.
+  bool tapped = gestureDoubleTap();
+  if ((buttonPressed() || tapped) && gAppCount > 1) {
+    gestureNudge();
+    if (screensaver_) {
+      // First interaction just dismisses the screensaver.
+      screensaver_ = false;
+      gApps[gCurrent]->onEnter();
+      Serial.println("[app] screensaver dismissed");
+    } else {
+      gApps[gCurrent]->onExit();
+      gCurrent = (gCurrent + 1) % gAppCount;
+      gApps[gCurrent]->onEnter();
+      Serial.printf("[app] -> %s (%s)\n", gApps[gCurrent]->name(),
+                    tapped ? "double-tap" : "button");
+    }
   }
+
+  // Idle out into matrix rain, but never over an app you're watching on
+  // purpose: the clock, the game and the music screen all stay put.
+  bool screensaverEligible =
+      (gCurrent != 0 && gCurrent != 7 && gCurrent != 8 && gCurrent != 9);
+  if (!screensaver_ && screensaverEligible && gestureIsIdle(kIdleMs)) {
+    screensaver_ = true;
+    gScreensaver->onEnter();
+    Serial.println("[app] idle -> matrix rain");
+  }
+
+  App *visible = screensaver_ ? gScreensaver : gApps[gCurrent];
 
   loadBusyBegin();
   webServerTick();  // keep HTTP responsive regardless of the visible app
   loggerTick();     // and keep logging regardless of it too
 
-  if (gApps[gCurrent]->render()) {
+  if (visible->render()) {
     gfxFlush();
   }
   loadBusyEnd();
@@ -194,7 +226,7 @@ void loop() {
     }
     Serial.printf("[%6lus] app=%s wifi=%s ip=%s time=%s heap=%u\n",
                   (unsigned long)(millis() / 1000),
-                  gApps[gCurrent]->name(),
+                  visible->name(),
                   WiFi.status() == WL_CONNECTED ? "up" : "down",
                   WiFi.localIP().toString().c_str(),
                   stamp, (unsigned)ESP.getFreeHeap());

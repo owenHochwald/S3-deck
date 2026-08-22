@@ -32,6 +32,7 @@ App *makeDataLogger();
 App *makeMonitor();
 App *makeNowPlaying();
 App *makeGame();
+App *makeMatrix();
 
 // Web server runs whenever WiFi is up, independent of which app is on screen.
 void webServerBegin();

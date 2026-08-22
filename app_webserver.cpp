@@ -9,6 +9,7 @@
 #include <WebServer.h>
 #include <SD_MMC.h>
 #include <esp_system.h>
+#include <Wire.h>
 #include <time.h>
 
 static WebServer server(80);
@@ -248,9 +249,98 @@ static void sendCors() {
   server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
 }
 
+// Diagnostic: dump raw registers from an I2C device so we can identify the
+// unknown chip at 0x7E (candidate touch controller) without reflashing.
+static void handleI2cDump() {
+  s_hits++;
+  uint8_t addr = server.hasArg("addr")
+                     ? (uint8_t)strtoul(server.arg("addr").c_str(), nullptr, 16)
+                     : 0x7E;
+  uint8_t start = server.hasArg("reg")
+                      ? (uint8_t)strtoul(server.arg("reg").c_str(), nullptr, 16)
+                      : 0x00;
+  int count = server.hasArg("n") ? server.arg("n").toInt() : 32;
+  if (count < 1) count = 1;
+  if (count > 64) count = 64;
+
+  String j = "{\"addr\":\"0x" + String(addr, HEX) + "\",\"reg\":" + String(start);
+  Wire.beginTransmission(addr);
+  Wire.write(start);
+  bool wrote = (Wire.endTransmission(false) == 0);
+  j += ",\"addressable\":" + String(wrote ? "true" : "false") + ",\"bytes\":[";
+  if (wrote) {
+    int got = Wire.requestFrom((int)addr, count);
+    for (int i = 0; i < got; i++) {
+      if (i) j += ",";
+      j += String(Wire.read());
+    }
+  }
+  j += "]}";
+  server.send(200, "application/json", j);
+}
+
+// Directory listing so the SD contents are visible without pulling the card.
+static void handleSdList() {
+  s_hits++;
+  if (!sdAvailable()) {
+    server.send(503, "application/json", "{\"error\":\"no card\"}");
+    return;
+  }
+  String path = server.hasArg("path") ? server.arg("path") : "/";
+  File dir = SD_MMC.open(path);
+  if (!dir || !dir.isDirectory()) {
+    server.send(404, "application/json", "{\"error\":\"not a directory\"}");
+    return;
+  }
+  String j = "{\"path\":\"" + path + "\",\"entries\":[";
+  bool first = true;
+  for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+    if (!first) j += ",";
+    first = false;
+    j += "{\"name\":\"" + String(f.name()) + "\",\"dir\":" +
+         String(f.isDirectory() ? "true" : "false") +
+         ",\"size\":" + String((unsigned long)f.size()) + "}";
+  }
+  dir.close();
+  j += "]}";
+  server.send(200, "application/json", j);
+}
+
+// Tail of the telemetry CSV, streamed so a large file never hits the heap.
+static void handleLogTail() {
+  s_hits++;
+  if (!sdAvailable()) {
+    server.send(503, "text/plain", "no card");
+    return;
+  }
+  File f = SD_MMC.open("/telemetry.csv", FILE_READ);
+  if (!f) {
+    server.send(404, "text/plain", "no telemetry.csv yet");
+    return;
+  }
+  // Read at most the last 8KB rather than the whole log.
+  const size_t kWindow = 8192;
+  size_t size = f.size();
+  if (size > kWindow) f.seek(size - kWindow);
+
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "text/plain", "");
+  uint8_t buf[512];
+  while (f.available()) {
+    size_t n = f.read(buf, sizeof(buf));
+    if (n == 0) break;
+    server.sendContent((const char *)buf, n);
+  }
+  f.close();
+  server.sendContent("");
+}
+
 void webServerBegin() {
   if (s_running || WiFi.status() != WL_CONNECTED) return;
   server.enableCORS(true);
+  server.on("/api/i2c", handleI2cDump);
+  server.on("/api/sd", handleSdList);
+  server.on("/api/log", handleLogTail);
   server.on("/api/ping", []() { sendCors(); s_hits++;
             server.send(200, "application/json", "{\"pong\":true}"); });
   server.on("/", handleRoot);
