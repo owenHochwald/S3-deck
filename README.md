@@ -24,7 +24,7 @@ Waveshare **ESP32-S3-LCD-1.47B** — the *B* variant. 16MB flash, 8MB OPI PSRAM,
 > the `esp-cpp/espp` BSP — documents the non-B board. On the B, GPIO 48 is I2C SDA.
 > Wrong backlight pin gives a completely black screen with no glow and no error.
 
-Full verified pinout and debugging notes are in [CLAUDE.md](CLAUDE.md).
+Full verified pinout and debugging notes: **[docs/HARDWARE.md](docs/HARDWARE.md)**.
 
 ## Quick start
 

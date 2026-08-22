@@ -8,6 +8,10 @@ build/
 *.elf
 *.map
 
+# Claude Code working notes (hardware reference lives in docs/HARDWARE.md)
+CLAUDE.md
+.claude/
+
 # Editor / OS
 .DS_Store
 .theia/

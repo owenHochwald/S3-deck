@@ -170,6 +170,7 @@ void loop() {
 
   loadBusyBegin();
   webServerTick();  // keep HTTP responsive regardless of the visible app
+  loggerTick();     // and keep logging regardless of it too
 
   if (gApps[gCurrent]->render()) {
     gfxFlush();

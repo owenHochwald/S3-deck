@@ -10,28 +10,79 @@
 static const char *kLogPath = "/telemetry.csv";
 static const uint32_t kIntervalMs = 5000;
 
+// Shared with the app below. Sampling is driven from loop() rather than from
+// render(): a logger that only records while you happen to be looking at its
+// screen is not a logger.
+static uint32_t s_lastSample = 0;
+static uint32_t s_rows = 0;
+static uint32_t s_fileSize = 0;
+static bool s_headerChecked = false;
+static char s_lastRow[40] = "";
+
+static void ensureHeader() {
+  if (s_headerChecked || !sdAvailable()) return;
+  s_headerChecked = true;
+  if (!SD_MMC.exists(kLogPath)) {
+    File f = SD_MMC.open(kLogPath, FILE_WRITE);
+    if (f) {
+      f.println("iso_time,uptime_s,heap_free,load_pct,rssi,ax,ay,az,temp_c");
+      f.close();
+      Serial.printf("[log] created %s\n", kLogPath);
+    }
+  } else {
+    File f = SD_MMC.open(kLogPath, FILE_READ);
+    if (f) { s_fileSize = f.size(); f.close(); }
+    Serial.printf("[log] appending to existing %s (%u bytes)\n",
+                  kLogPath, (unsigned)s_fileSize);
+  }
+}
+
+void loggerTick() {
+  if (!sdAvailable()) return;
+  ensureHeader();
+
+  uint32_t now = millis();
+  if (s_lastSample != 0 && (now - s_lastSample) < kIntervalMs) return;
+  s_lastSample = now;
+
+  char stamp[24] = "unsynced";
+  time_t nowSec = time(nullptr);
+  if (nowSec > 1577836800) {
+    struct tm t;
+    localtime_r(&nowSec, &t);
+    strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S", &t);
+  }
+
+  ImuSample s{};
+  bool haveImu = imuRead(s);
+
+  File f = SD_MMC.open(kLogPath, FILE_APPEND);
+  if (!f) {
+    Serial.println("[log] append failed");
+    return;
+  }
+  f.printf("%s,%lu,%u,%u,%d,%.3f,%.3f,%.3f,%.1f\n",
+           stamp, (unsigned long)(millis() / 1000),
+           (unsigned)ESP.getFreeHeap(), (unsigned)cpuLoadPct(),
+           (int)WiFi.RSSI(),
+           haveImu ? s.ax : 0.0f, haveImu ? s.ay : 0.0f,
+           haveImu ? s.az : 0.0f, haveImu ? s.tempC : 0.0f);
+  s_fileSize = f.size();
+  f.close();
+
+  s_rows++;
+  snprintf(s_lastRow, sizeof(s_lastRow), "%s", stamp);
+}
+
+uint32_t loggerRows() { return s_rows; }
+
 class DataLogger : public App {
  public:
   const char *name() const override { return "LOG"; }
 
-  void onEnter() override {
-    lastDraw_ = 0;
-    if (!headerChecked_ && sdAvailable()) {
-      headerChecked_ = true;
-      if (!SD_MMC.exists(kLogPath)) {
-        File f = SD_MMC.open(kLogPath, FILE_WRITE);
-        if (f) {
-          f.println("iso_time,uptime_s,heap_free,rssi,ax,ay,az,temp_c");
-          f.close();
-          Serial.println("[log] created " + String(kLogPath));
-        }
-      }
-    }
-  }
+  void onEnter() override { lastDraw_ = 0; }
 
   bool render() override {
-    if (sdAvailable()) sample();
-
     uint32_t now = millis();
     if (lastDraw_ != 0 && (now - lastDraw_) < 500) return false;
     lastDraw_ = now;
@@ -54,26 +105,26 @@ class DataLogger : public App {
     }
 
     char v[24];
-    tFieldFit(8, 34, 2, "SD", "MOUNTED", C_PHOS);
-    snprintf(v, sizeof(v), "%lu", (unsigned long)rows_);
-    tField(8, 56, 2, "ROWS", v, C_PHOS_MID);
-    snprintf(v, sizeof(v), "%luB", (unsigned long)fileSize_);
-    tField(8, 78, 2, "SIZE", v, C_PHOS_MID);
+    tFieldFit(8, 34, 2, "SD", "LOGGING", C_PHOS);
+    snprintf(v, sizeof(v), "%lu", (unsigned long)s_rows);
+    tFieldFit(8, 56, 2, "ROWS", v, C_PHOS_MID);
+    snprintf(v, sizeof(v), "%.1fKB", s_fileSize / 1024.0f);
+    tFieldFit(8, 78, 2, "SIZE", v, C_PHOS_MID);
 
-    uint32_t since = millis() - lastSample_;
+    uint32_t since = millis() - s_lastSample;
     tPrint(8, 106, 2, C_AMBER, "NEXT WRITE");
     tBar(8, 130, gfx->width() - 16, 7,
          (float)since / (float)kIntervalMs, C_PHOS, C_PHOS_DARK);
 
     tRule(150, C_PHOS_DARK);
     tPrint(8, 160, 2, C_AMBER, "FILE");
-    tPrint(8, 184, 1, C_PHOS_MID, "%s", kLogPath);
+    tPrintFit(8, 184, 2, C_PHOS_MID, "%s", kLogPath);
 
     tRule(202, C_PHOS_DARK);
     tPrint(8, 212, 2, C_AMBER, "LAST ROW");
-    tPrint(8, 238, 1, C_PHOS_MID, "%s", lastRow_[0] ? lastRow_ : "(none yet)");
+    tPrintFit(8, 238, 2, C_PHOS_MID, "%s", s_lastRow[0] ? s_lastRow : "(none yet)");
 
-    tHexStream(8, 274, 26, rows_, C_PHOS_DARK);
+    tHexStream(8, 274, 26, s_rows, C_PHOS_DARK);
     tPrint(8, 300, 1, C_PHOS_MID, ">");
     tCursor(20, 300, 1, C_PHOS);
 
@@ -84,45 +135,6 @@ class DataLogger : public App {
 
  private:
   uint32_t lastDraw_ = 0;
-  uint32_t lastSample_ = 0;
-  uint32_t rows_ = 0;
-  uint32_t fileSize_ = 0;
-  bool headerChecked_ = false;
-  char lastRow_[40] = "";
-
-  void sample() {
-    uint32_t now = millis();
-    if (lastSample_ != 0 && (now - lastSample_) < kIntervalMs) return;
-    lastSample_ = now;
-
-    char stamp[24] = "unsynced";
-    time_t nowSec = time(nullptr);
-    if (nowSec > 1577836800) {
-      struct tm t;
-      localtime_r(&nowSec, &t);
-      strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S", &t);
-    }
-
-    ImuSample s{};
-    bool haveImu = imuRead(s);
-
-    File f = SD_MMC.open(kLogPath, FILE_APPEND);
-    if (!f) {
-      Serial.println("[log] append failed");
-      return;
-    }
-    f.printf("%s,%lu,%u,%d,%.3f,%.3f,%.3f,%.1f\n",
-             stamp, (unsigned long)(millis() / 1000),
-             (unsigned)ESP.getFreeHeap(),
-             (int)WiFi.RSSI(),
-             haveImu ? s.ax : 0.0f, haveImu ? s.ay : 0.0f,
-             haveImu ? s.az : 0.0f, haveImu ? s.tempC : 0.0f);
-    fileSize_ = f.size();
-    f.close();
-
-    rows_++;
-    snprintf(lastRow_, sizeof(lastRow_), "%s", stamp);
-  }
 };
 
 App *makeDataLogger() { return new DataLogger(); }

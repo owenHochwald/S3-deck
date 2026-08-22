@@ -36,3 +36,7 @@ App *makeGame();
 // Web server runs whenever WiFi is up, independent of which app is on screen.
 void webServerBegin();
 void webServerTick();
+
+// Telemetry logging runs from loop() so it records regardless of the visible app.
+void loggerTick();
+uint32_t loggerRows();
