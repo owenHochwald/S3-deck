@@ -1,0 +1,18 @@
+# Secrets: .env holds real credentials, secrets.h is generated from it.
+.env
+secrets.h
+
+# Arduino / build artifacts
+build/
+*.bin
+*.elf
+*.map
+
+# Editor / OS
+.DS_Store
+.theia/
+.vscode/
+*.swp
+
+# Local scratch
+tools/__pycache__/
