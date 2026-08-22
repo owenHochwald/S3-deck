@@ -54,14 +54,15 @@ class NowPlayingApp : public App {
     drawScrolled(np.album, y, 1, C_PHOS_DARK, 1400);   y += 16;
 
     // --- transport ---
-    float frac = (np.duration > 0.5f) ? (np.position / np.duration) : 0.0f;
+    const float pos = npPosition();
+    float frac = (np.duration > 0.5f) ? (pos / np.duration) : 0.0f;
     if (frac < 0) frac = 0;
     if (frac > 1) frac = 1;
     tBar(8, y, gfx->width() - 16, 6, frac, C_PHOS, C_PHOS_DARK);
     y += 14;
 
     char l[16], r[16];
-    fmtTime(np.position, l, sizeof(l));
+    fmtTime(pos, l, sizeof(l));
     fmtTime(np.duration, r, sizeof(r));
     tPrint(8, y, 2, C_PHOS_MID, "%s", l);
     tPrint(gfx->width() - 8 - (int16_t)strlen(r) * 12, y, 2, C_PHOS_MID, "%s", r);

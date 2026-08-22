@@ -108,6 +108,14 @@ const uint16_t *npArtPixels(int &w, int &h) {
   return s_np.haveArt ? s_art : nullptr;
 }
 
+float npPosition() {
+  if (!s_np.playing) return s_np.position;
+  float drift = (millis() - s_np.updated) / 1000.0f;
+  float pos = s_np.position + drift;
+  if (s_np.duration > 0.5f && pos > s_np.duration) pos = s_np.duration;
+  return pos;
+}
+
 bool npFresh() {
   // The bridge pushes every couple of seconds; treat silence as "gone".
   return s_np.updated != 0 && (millis() - s_np.updated) < 15000;

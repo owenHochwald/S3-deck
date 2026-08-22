@@ -42,6 +42,24 @@ controller — unconfirmed).
 
 Reserved / avoid: GPIO 26–37 (flash + octal PSRAM), 19/20 (USB).
 
+## Updating firmware
+
+Prefer OTA once the board is on the network:
+
+```sh
+./tools/build.sh --ota                # s3deck.local
+./tools/build.sh --ota 10.0.0.42      # or by IP
+./tools/build.sh --upload             # USB fallback
+```
+
+`espota.py` prints `Unexpected response from device: '384'` **on success** — the board
+reboots before its final ack, so that warning is not a failure. Confirm an update landed
+by checking `uptime_s` in `/api/status`.
+
+`app3M_fat9M_16MB` already provides `ota_0` and `ota_1` at 3MB each, so OTA needs no
+repartitioning. Updates write to the inactive slot; a failure leaves the previous image
+bootable.
+
 ## Gotchas (each of these cost real debugging time)
 
 1. **Backlight is GPIO 46, not 48.** Nearly every online pinout — including the

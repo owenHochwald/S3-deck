@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 
 ART_DIM = 160          # must match NP_ART_DIM in nowplaying.h
-POLL_SECONDS = 2.0
+POLL_SECONDS = 1.0
 UNIT = "|@@|"          # printable separator: a raw control char (\x1f) is a
                        # syntax error inside an AppleScript string literal
 

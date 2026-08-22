@@ -34,5 +34,9 @@ bool npArtCommit();                 // decode staged PNG -> RGB565
 // Decoded art, or nullptr. Dimensions come back via w/h.
 const uint16_t *npArtPixels(int &w, int &h);
 
+// Playback position interpolated from the last push, so the progress bar and
+// elapsed time advance smoothly instead of stepping once per update.
+float npPosition();
+
 // True once a track has been pushed recently enough to trust.
 bool npFresh();
