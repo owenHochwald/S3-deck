@@ -1,157 +1,138 @@
 # S3Deck
 
-Ten-app firmware for the **Waveshare ESP32-S3-LCD-1.47B**. One build, no reflashing to
-switch modes — press BOOT to cycle panels. Phosphor-green terminal aesthetic throughout,
-updates over WiFi.
+S3Deck is firmware for the Waveshare ESP32-S3-LCD-1.47B, the little 1.47-inch display
+board with an IMU and an RGB LED on the back. It turns the board into ten screens you flip
+through with the BOOT button — a clock, a couple of telemetry dashboards, an album-art
+display, a photo gallery, a game — all in one build, so you never reflash just to change
+what it's showing. Everything is styled like an old phosphor terminal, and once it's on
+your network you update it over WiFi instead of plugging it in.
 
-<sub>Everything here is verified on real hardware. If you own this board, it should work
-out of the box once your WiFi is in `.env`.</sub>
+If you own this board, it should work as soon as you put your WiFi credentials in `.env`.
+Everything here has been verified on real hardware.
 
-## Panels
+One thing to know before you start: this is the **B** variant, and its backlight is on
+**GPIO 46**, not GPIO 48. Almost every pinout you'll find online — including the
+`esp-cpp/espp` board support package — describes the non-B board, where it's 48. On the B,
+GPIO 48 is the I2C data line to the IMU. If you wire it up wrong you get a completely black
+screen with no glow and no error message, because `gfx->begin()` returns `true` either way
+(there's no MISO line, so the driver can't read the panel back to check). The full verified
+pinout is in [docs/HARDWARE.md](docs/HARDWARE.md). This variant has no touch panel, so
+don't go looking for one.
 
-| # | Panel | Needs | What you get |
-|---|---|---|---|
-| 0 | **CLOCK** | WiFi | NTP watch face, millisecond readout, minute sweep bar |
-| 1 | **SYS** | — | chip, memory and peripheral status |
-| 2 | **MOTION** | IMU | live accel + gyro with a tilt bubble |
-| 3 | **WEB** | WiFi | server status and route list |
-| 4 | **IMG** | SD | PNG/JPEG gallery from `/images`, auto-advancing |
-| 5 | **LOG** | SD | telemetry appended to `/telemetry.csv` |
-| 6 | **MON** | — | dashboard auto-paging NET / SYS / SENSORS every 5s |
-| 7 | **MUSIC** | WiFi + Mac | Apple Music track and album art, streamed live |
-| 8 | **GAME** | IMU | DODGE — tilt to steer, difficulty ramps, auto-restarts |
-| 9 | **MATRIX** | — | falling-glyph rain; also the idle screensaver |
+## The panels
 
-Panels degrade instead of failing: no SD card shows a setup screen, no WiFi shows
-`OFFLINE`. The HTTP server and telemetry logger run continuously in the background
-regardless of which panel is on screen.
+Press BOOT to move to the next screen. Anything that needs hardware you don't have degrades
+gracefully rather than failing — without an SD card the gallery shows you how to set one up,
+without WiFi the clock says `OFFLINE`. The web server and the telemetry logger both keep
+running in the background no matter which panel is on screen.
 
-## Hardware
+**CLOCK** is an NTP-synced watch face with a millisecond readout and a bar that sweeps once
+per minute. **SYS** shows what the chip is and how it's doing — cores, clock, memory,
+what's plugged in. **MOTION** gives you live accelerometer and gyroscope numbers with a
+tilt bubble that rolls around as you move the board. **MON** is the bigger dashboard; it
+pages itself through network, system and sensor readings every five seconds so nothing has
+to be crammed in at unreadable sizes.
 
-**Waveshare ESP32-S3-LCD-1.47B** — 16MB flash, 8MB OPI PSRAM, 1.47" ST7789 172×320 IPS,
-QMI8658 6-axis IMU, WS2812 RGB LED, microSD (SDMMC), WiFi + BLE 5.
+**WEB** shows the board's IP and what routes it's serving. **MUSIC** displays whatever is
+playing in Apple Music on your Mac, album art and all, streamed over WiFi. **IMG** is a
+photo gallery that reads PNGs and JPEGs off the SD card and advances on its own, and
+**LOG** quietly appends telemetry to a CSV on that same card.
 
-> [!IMPORTANT]
-> **On the B variant the backlight is GPIO 46, not 48.** Nearly every pinout online —
-> including the `esp-cpp/espp` BSP — documents the non-B board, where it is 48. On the B,
-> GPIO 48 is I2C SDA. The wrong pin gives a totally black screen with **no glow and no
-> error**, because `gfx->begin()` returns `true` regardless (there is no MISO line, so the
-> driver cannot read the panel back).
-
-There is **no touch panel** on this variant. An I2C scan shows `0x7E`, but it ACKs with
-zero data and sits in the I2C reserved range (`0x78`–`0x7F`) — it is not a device.
-
-Verified pinout, bring-up notes and the full gotcha list: **[docs/HARDWARE.md](docs/HARDWARE.md)**.
+**GAME** is DODGE — tilt the board to steer between falling blocks; it speeds up as you
+survive and restarts itself when you crash. **MATRIX** is falling-glyph rain, which also
+takes over as a screensaver after 90 seconds of no button presses (though never over the
+clock, music, game or matrix screens, since those are things you're probably watching on
+purpose).
 
 ## Setup
 
-Requires [`arduino-cli`](https://arduino.github.io/arduino-cli/) with the `esp32:esp32`
-core, plus libraries `GFX Library for Arduino`, `Adafruit NeoPixel`, `PNGdec`, `JPEGDEC`.
+You'll need [`arduino-cli`](https://arduino.github.io/arduino-cli/) with the `esp32:esp32`
+core installed, plus four libraries: `GFX Library for Arduino`, `Adafruit NeoPixel`,
+`PNGdec` and `JPEGDEC`.
 
 ```sh
 git clone https://github.com/owenHochwald/S3-deck.git && cd S3-deck
-cp .env.example .env          # WiFi SSID/password (2.4GHz only), timezone
+cp .env.example .env          # fill in your WiFi and timezone
 ./tools/build.sh --upload     # first flash, over USB
 ```
 
-`.env` never enters git. `tools/build.sh` regenerates `secrets.h` from it before every
-compile, so **always build through the wrapper**.
+Your credentials live in `.env`, which is never committed. The build script turns it into a
+generated header before every compile, so always build through `tools/build.sh` rather than
+calling `arduino-cli` directly — otherwise you'll be flashing stale credentials.
 
-> [!TIP]
-> The ESP32-S3 cannot see 5GHz networks at all — a 5GHz SSID is the most common reason
-> "the password is right but it won't connect".
+Make sure the network you give it is 2.4GHz. The ESP32-S3 cannot see 5GHz networks at all,
+and that's far and away the most common reason a board that looks correctly configured
+refuses to connect.
+
+If you want the gallery and the logger, format a microSD card as **FAT32** (MS-DOS (FAT),
+Master Boot Record scheme). Cards over 32GB usually ship as exFAT, which the board can't
+mount at all. Drop your pictures in a folder called `/images` — PNG and JPEG both work, and
+large photos get scaled down as they decode so they fit the screen.
+
+## The Mac music bridge and the web console
+
+The board can't ask Apple Music what's playing, so a small script on your Mac does it and
+pushes the answer over. It's standard library only — no `pip install` — and it leans on
+`osascript` and `sips`, which you already have.
+
+```sh
+python3 tools/applemusic_bridge.py          # finds the board on its own
+python3 tools/applemusic_bridge.py --debug  # if it says "nothing playing"
+```
+
+It polls once a second and re-sends artwork only when the track changes. The art streams
+straight into PSRAM, so the MUSIC panel works fine with no SD card in the slot. The first
+time you run it, macOS will ask permission for your terminal to control Music — if you
+don't grant it, the bridge will keep reporting "nothing playing" while music is obviously
+playing, and `--debug` will tell you that's what happened.
+
+For poking at the board directly, open `web/index.html` in a browser and type in its IP
+(it'll remember it). You get live sparklines for loop load, free heap, signal strength and
+accelerometer magnitude, plus buttons for every endpoint — set the LED colour, push a fake
+track, upload album art.
 
 ## Updating over the air
 
-After the first USB flash you never need the cable again:
+After that first USB flash you can leave the cable in a drawer.
 
 ```sh
-./tools/build.sh --ota                 # board advertises as s3deck.local
-./tools/build.sh --ota 10.0.0.42       # or target it by IP
+./tools/build.sh --ota                 # the board answers to s3deck.local
+./tools/build.sh --ota 10.0.0.42       # or give it the IP directly
 ```
 
-Or upload a built image from anywhere:
+You can also upload a built image over HTTP from anywhere on the network:
 
 ```sh
 curl -F "firmware=@build/S3Deck.ino.bin" http://<board-ip>/api/ota
 ```
 
-The screen shows a full-screen progress readout and the LED turns amber while flashing.
-Updates write to the **inactive** partition slot, so a failed update cannot brick the
-board — it boots the previous image. Set `OTA_PASSWORD` in `.env` to require a password.
+While it's flashing the screen switches to a big progress readout and the LED turns amber,
+which is deliberate — a board that looks frozen mid-update is a board somebody unplugs.
+Updates are written to the spare partition slot, so a failed one can't brick anything; it
+just boots the previous firmware. Set `OTA_PASSWORD` in `.env` if you'd rather not leave it
+open.
 
-> `espota.py` prints `Unexpected response from device: '384'` **on success** — the board
-> reboots before its final ack. Confirm an update landed via `uptime_s` in `/api/status`.
+Two quirks worth knowing. `espota.py` prints `Unexpected response from device: '384'` when
+it *succeeds*, because the board reboots before sending its final acknowledgement — that
+warning is not a failure. And the surest way to confirm an update actually landed is to
+check `uptime_s` in `/api/status`; a small number means it rebooted into your new build.
 
 ## API
 
-| Route | Purpose |
+CORS is enabled, so you can call any of this straight from a browser.
+
+| Route | What it does |
 |---|---|
 | `GET /` | live dashboard, styled to match the board |
-| `GET /api/status` | full telemetry: chip, memory, net, storage, IMU, time, now-playing |
-| `GET /api/ping` | liveness check |
-| `GET /api/sd?path=/` | SD directory listing |
+| `GET /api/status` | everything: chip, memory, network, storage, IMU, time, now playing |
+| `GET /api/ping` | quick liveness check |
+| `GET /api/sd?path=/` | list what's on the SD card |
 | `GET /api/log` | tail of `telemetry.csv` |
 | `GET /api/led?c=RRGGBB` | set the RGB LED |
 | `POST /api/nowplaying` | push track metadata (form-encoded) |
 | `POST /api/art` | push album art (multipart PNG) |
 | `POST /api/ota` | firmware update |
 
-CORS is enabled, so browser clients can call the board directly.
-
-`load_pct` is **loop utilisation** — the share of wall time `loop()` spends working rather
-than idling. It is not a FreeRTOS-wide CPU figure.
-
-## Companion tools
-
-**`web/index.html`** — self-contained API console. Open it in a browser, enter the board's
-IP (remembered locally). Live sparklines for loop load, heap, RSSI and accel magnitude,
-plus controls for every endpoint.
-
-**`tools/applemusic_bridge.py`** — pushes the current Apple Music track and album art from
-a Mac. Standard library only; shells out to `osascript` and `sips`.
-
-```sh
-python3 tools/applemusic_bridge.py          # auto-discovers the board by MAC
-python3 tools/applemusic_bridge.py --debug  # if it reports "nothing playing"
-```
-
-Artwork streams into PSRAM, so **the MUSIC panel needs no SD card**. macOS will prompt for
-Automation permission the first time it drives Music.app.
-
-## microSD (optional)
-
-Only the IMG and LOG panels need it. Format **FAT32 / MS-DOS (FAT)**, scheme **Master Boot
-Record** — exFAT (the default on cards over 32GB) mounts nothing. Put images in `/images`;
-PNG and JPEG both work, and large photos are decoded at a reduced scale to fit the panel.
-
-## Layout
-
-```
-S3Deck.ino          boot sequence, panel registry, button, heartbeat
-board.{h,cpp}       pins, canvas, LED, SD, I2C, button, loop-load metric
-ui.{h,cpp}          terminal UI primitives (auto-fitting text helpers)
-imu.{h,cpp}         QMI8658 driver
-nowplaying.{h,cpp}  track state + PSRAM album-art decode
-ota.{h,cpp}         over-the-air updates with on-screen progress
-app_*.cpp           one file per panel
-tools/              build wrapper, secrets generator, Apple Music bridge
-web/                API console
-```
-
-### Adding a panel
-
-Subclass `App` (see `apps.h`), implement `name()` and `render()`, add a factory to
-`apps.h`, and register it in the `gApps[]` array in `S3Deck.ino`.
-
-Two rules that are easy to get wrong:
-
-- **Use the auto-fitting text helpers** (`tPrintFit`, `tFieldFit`, `tStat`), not fixed
-  sizes. The panel is 172px wide and the font is 6px/char/size — that is 27 characters at
-  size 1, **13 at size 2**, 9 at size 3. Hand-counting is how wrapped lines ship.
-- **Never call the WiFi stack per frame.** `WiFi.RSSI()` and `localIP().toString()` at
-  25fps stall the render loop and allocate a `String` each frame. Cache at ~1Hz.
-
-## License
-
-MIT
+One note on `/api/status`: the `load_pct` field is loop utilisation — how much of its time
+the main loop spends working rather than idling. It's a useful number, but it isn't a
+FreeRTOS-wide CPU figure, so don't read it as one.
