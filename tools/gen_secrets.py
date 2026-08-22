@@ -14,6 +14,7 @@ REQUIRED = ["WIFI_SSID", "WIFI_PASSWORD"]
 DEFAULTS = {
     "TIME_ZONE": "EST5EDT,M3.2.0,M11.1.0",
     "CLOCK_24_HOUR": "false",
+    "OTA_PASSWORD": "",
 }
 
 
@@ -56,6 +57,7 @@ def main():
         f.write("#define WIFI_PASSWORD %s\n" % c_string(env["WIFI_PASSWORD"]))
         f.write("#define TIME_ZONE     %s\n" % c_string(env["TIME_ZONE"]))
         f.write("#define CLOCK_24_HOUR %s\n" % ("true" if truthy else "false"))
+        f.write("#define OTA_PASSWORD  %s\n" % c_string(env["OTA_PASSWORD"]))
     print("wrote secrets.h (ssid=%s, tz=%s)" % (env["WIFI_SSID"], env["TIME_ZONE"]))
 
 

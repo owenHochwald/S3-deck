@@ -1,7 +1,7 @@
 # ESP32-S3-LCD-1.47B Multi-App Firmware
 
 Single firmware with **ten switchable apps** for the Waveshare ESP32-S3-LCD-1.47B —
-press the BOOT button **or double-tap the case** to cycle. Phosphor-green terminal aesthetic throughout.
+press the BOOT button to cycle. Phosphor-green terminal aesthetic throughout.
 
 | # | App | Needs | What it does |
 |---|---|---|---|
@@ -31,7 +31,14 @@ Full verified pinout and debugging notes: **[docs/HARDWARE.md](docs/HARDWARE.md)
 
 ```sh
 cp .env.example .env        # add your 2.4GHz WiFi credentials and timezone
-./tools/build.sh --upload   # generates secrets.h, compiles, flashes
+./tools/build.sh --upload   # generates secrets.h, compiles, flashes over USB
+```
+
+After the first USB flash you never need the cable again:
+
+```sh
+./tools/build.sh --ota                 # finds the board at s3deck.local
+./tools/build.sh --ota 10.0.0.42       # or target it directly
 ```
 
 Requires `arduino-cli` with the `esp32:esp32` core, plus these libraries:
@@ -67,7 +74,7 @@ board.{h,cpp}       pins, canvas, LED, SD, I2C, button, loop-load metric
 ui.{h,cpp}          terminal UI primitives (auto-fitting text helpers)
 imu.{h,cpp}         QMI8658 driver
 nowplaying.{h,cpp}  track state + PSRAM album-art decode
-gesture.{h,cpp}     double-tap detection from the IMU
+ota.{h,cpp}         over-the-air updates with on-screen progress
 app_*.cpp           one file per app
 tools/              build wrapper, secrets generator, Apple Music bridge
 web/                API console
@@ -75,6 +82,24 @@ web/                API console
 
 Secrets live in `.env` (gitignored) and are compiled in via a generated `secrets.h`.
 Always build through `tools/build.sh` so that header stays current.
+
+## Over-the-air updates
+
+Two paths, both writing into the inactive OTA slot so a failed update can't brick
+the board — it simply boots the previous image.
+
+1. **Network port** — `./tools/build.sh --ota`. The board advertises itself as
+   `s3deck.local` on port 3232. Set `OTA_PASSWORD` in `.env` to require a password.
+2. **Web upload** — `POST` a firmware image to `/api/ota`:
+   ```sh
+   curl -F "firmware=@build/S3Deck.ino.bin" http://<board-ip>/api/ota
+   ```
+
+Either way the display switches to a full-screen progress readout ("DO NOT UNPLUG")
+and the RGB LED turns amber, then the board reboots into the new firmware.
+
+The `app3M_fat9M_16MB` partition scheme already provides `ota_0` and `ota_1` at 3MB
+each, so no repartitioning is needed — the firmware currently uses ~39% of a slot.
 
 ## Notes
 
@@ -84,5 +109,5 @@ Always build through `tools/build.sh` so that header stays current.
 - **Telemetry logs continuously**, driven from `loop()` rather than from the LOG
   screen's `render()` — a logger that only records while you're looking at it isn't a
   logger. Read it back with `GET /api/log`.
-- **Screensaver** kicks in after 90s idle (detected via the IMU), but never over the
-  clock, music, game, or matrix screens — those are things you watch on purpose.
+- **Screensaver** kicks in 90s after the last button press, but never over the clock,
+  music, game, or matrix screens — those are things you watch on purpose.

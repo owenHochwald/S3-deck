@@ -13,5 +13,5 @@ struct ImuSample {
 bool imuBegin();
 bool imuRead(ImuSample &out);
 
-// Tilt derived from gravity, in degrees. Handy for orientation / gestures.
+// Tilt derived from gravity, in degrees. Handy for orientation.
 void imuTilt(const ImuSample &s, float &pitchDeg, float &rollDeg);

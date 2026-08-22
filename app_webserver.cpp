@@ -4,12 +4,13 @@
 #include "ui.h"
 #include "imu.h"
 #include "nowplaying.h"
+#include "ota.h"
+#include <Update.h>
 
 #include <WiFi.h>
 #include <WebServer.h>
 #include <SD_MMC.h>
 #include <esp_system.h>
-#include <Wire.h>
 #include <time.h>
 
 static WebServer server(80);
@@ -142,6 +143,9 @@ static String jsonStatus() {
 
   j += ",\"uptime_s\":" + String(millis() / 1000);
   j += ",\"load_pct\":" + String(cpuLoadPct());
+  j += ",\"ota\":{\"sketch_size\":" + String(ESP.getSketchSize()) +
+       ",\"slot_free\":" + String(ESP.getFreeSketchSpace()) +
+       ",\"active\":" + String(otaActive() ? "true" : "false") + "}";
   j += ",\"requests\":" + String(s_hits);
   j += "}";
   return j;
@@ -249,36 +253,6 @@ static void sendCors() {
   server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
 }
 
-// Diagnostic: dump raw registers from an I2C device so we can identify the
-// unknown chip at 0x7E (candidate touch controller) without reflashing.
-static void handleI2cDump() {
-  s_hits++;
-  uint8_t addr = server.hasArg("addr")
-                     ? (uint8_t)strtoul(server.arg("addr").c_str(), nullptr, 16)
-                     : 0x7E;
-  uint8_t start = server.hasArg("reg")
-                      ? (uint8_t)strtoul(server.arg("reg").c_str(), nullptr, 16)
-                      : 0x00;
-  int count = server.hasArg("n") ? server.arg("n").toInt() : 32;
-  if (count < 1) count = 1;
-  if (count > 64) count = 64;
-
-  String j = "{\"addr\":\"0x" + String(addr, HEX) + "\",\"reg\":" + String(start);
-  Wire.beginTransmission(addr);
-  Wire.write(start);
-  bool wrote = (Wire.endTransmission(false) == 0);
-  j += ",\"addressable\":" + String(wrote ? "true" : "false") + ",\"bytes\":[";
-  if (wrote) {
-    int got = Wire.requestFrom((int)addr, count);
-    for (int i = 0; i < got; i++) {
-      if (i) j += ",";
-      j += String(Wire.read());
-    }
-  }
-  j += "]}";
-  server.send(200, "application/json", j);
-}
-
 // Directory listing so the SD contents are visible without pulling the card.
 static void handleSdList() {
   s_hits++;
@@ -335,10 +309,71 @@ static void handleLogTail() {
   server.sendContent("");
 }
 
+// --- Web OTA -----------------------------------------------------------------
+// Streams a firmware image straight into the inactive OTA slot; the binary
+// never has to fit in RAM.
+static void handleOtaDone() {
+  s_hits++;
+  bool ok = !Update.hasError();
+  server.sendHeader("Connection", "close");
+  server.send(ok ? 200 : 500, "application/json",
+              ok ? "{\"ok\":true,\"rebooting\":true}"
+                 : "{\"ok\":false,\"error\":\"update failed\"}");
+  if (ok) {
+    otaDrawProgress("rebooting", 100, false);
+    delay(400);
+    ESP.restart();
+  }
+}
+
+static void handleOtaUpload() {
+  HTTPUpload &up = server.upload();
+
+  if (up.status == UPLOAD_FILE_START) {
+    Serial.printf("[ota] web upload: %s\n", up.filename.c_str());
+    otaSetActive(true);
+    setLed(0xFF8000);
+    // UPDATE_SIZE_UNKNOWN: the size is checked against the partition as we go.
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+      Update.printError(Serial);
+      otaDrawProgress("begin failed", 0, true);
+      return;
+    }
+    otaDrawProgress("receiving", 0, false);
+
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+      Update.printError(Serial);
+      otaDrawProgress("write failed", otaProgress(), true);
+      return;
+    }
+    // No Content-Length for the raw image, so progress is measured against
+    // the partition size rather than the transfer.
+    size_t written = Update.progress();
+    size_t space = Update.size();
+    uint8_t pct = space ? (uint8_t)((written * 100ULL) / space) : 0;
+    if (pct > 100) pct = 100;
+    otaSetProgress(pct);
+    otaDrawProgress("receiving", pct, false);
+
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (Update.end(true)) {
+      Serial.printf("[ota] web upload complete: %u bytes\n", (unsigned)up.totalSize);
+      otaSetProgress(100);
+      setLed(0x00FF00);
+    } else {
+      Update.printError(Serial);
+      otaDrawProgress("verify failed", otaProgress(), true);
+      setLed(0xFF0000);
+    }
+    otaSetActive(false);
+  }
+}
+
 void webServerBegin() {
   if (s_running || WiFi.status() != WL_CONNECTED) return;
   server.enableCORS(true);
-  server.on("/api/i2c", handleI2cDump);
+  server.on("/api/ota", HTTP_POST, handleOtaDone, handleOtaUpload);
   server.on("/api/sd", handleSdList);
   server.on("/api/log", handleLogTail);
   server.on("/api/ping", []() { sendCors(); s_hits++;

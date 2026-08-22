@@ -11,7 +11,7 @@
 #include "config.h"
 #include "ui.h"
 #include "imu.h"
-#include "gesture.h"
+#include "ota.h"
 
 #include <WiFi.h>
 #include <time.h>
@@ -28,6 +28,7 @@ static int gCurrent = 0;
 // underneath - coming back resumes exactly where you were.
 static App *gScreensaver = nullptr;
 static bool screensaver_ = false;
+static uint32_t lastInput_ = 0;
 static const uint32_t kIdleMs = 90000;
 
 // --- Boot progress ----------------------------------------------------------
@@ -161,6 +162,8 @@ void setup() {
     syncTime();
     webServerBegin();
     splash("httpd: port 80", C_PHOS);
+    otaBegin();
+    splash("ota: s3deck.local", C_PHOS);
     splash("system ready", C_PHOS);
     delay(600);
   }
@@ -170,12 +173,10 @@ void setup() {
 }
 
 void loop() {
-  // Either the BOOT button or a double-tap on the case advances the app.
-  bool tapped = gestureDoubleTap();
-  if ((buttonPressed() || tapped) && gAppCount > 1) {
-    gestureNudge();
+  if (buttonPressed() && gAppCount > 1) {
+    lastInput_ = millis();
     if (screensaver_) {
-      // First interaction just dismisses the screensaver.
+      // First press just dismisses the screensaver.
       screensaver_ = false;
       gApps[gCurrent]->onEnter();
       Serial.println("[app] screensaver dismissed");
@@ -183,22 +184,29 @@ void loop() {
       gApps[gCurrent]->onExit();
       gCurrent = (gCurrent + 1) % gAppCount;
       gApps[gCurrent]->onEnter();
-      Serial.printf("[app] -> %s (%s)\n", gApps[gCurrent]->name(),
-                    tapped ? "double-tap" : "button");
+      Serial.printf("[app] -> %s\n", gApps[gCurrent]->name());
     }
   }
 
   // Idle out into matrix rain, but never over an app you're watching on
-  // purpose: the clock, the game and the music screen all stay put.
+  // purpose: the clock, music, game and matrix screens all stay put.
   bool screensaverEligible =
       (gCurrent != 0 && gCurrent != 7 && gCurrent != 8 && gCurrent != 9);
-  if (!screensaver_ && screensaverEligible && gestureIsIdle(kIdleMs)) {
+  if (!screensaver_ && screensaverEligible &&
+      (millis() - lastInput_) > kIdleMs) {
     screensaver_ = true;
     gScreensaver->onEnter();
     Serial.println("[app] idle -> matrix rain");
   }
 
   App *visible = screensaver_ ? gScreensaver : gApps[gCurrent];
+
+  otaTick();
+  // While an update is streaming, the OTA handler owns the screen entirely.
+  if (otaActive()) {
+    delay(1);
+    return;
+  }
 
   loadBusyBegin();
   webServerTick();  // keep HTTP responsive regardless of the visible app
