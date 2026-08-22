@@ -59,7 +59,7 @@ CORS is enabled so the local console can reach the board.
 ## Layout
 
 ```
-Hello_World.ino     boot sequence, app registry, button, heartbeat
+S3Deck.ino     boot sequence, app registry, button, heartbeat
 board.{h,cpp}       pins, canvas, LED, SD, I2C, button, loop-load metric
 ui.{h,cpp}          terminal UI primitives (auto-fitting text helpers)
 imu.{h,cpp}         QMI8658 driver
